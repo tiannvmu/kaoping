@@ -1,0 +1,30 @@
+<?xml version='1.0' encoding='utf-8'?>
+<manifest xmlns:android='http://schemas.android.com/apk/res/android'>
+
+  <!-- 网络权限：用于内置 WebView 访问校园考评平台 -->
+  <uses-permission android:name='android.permission.INTERNET' />
+
+  <!-- 禁用云端自动备份以保护本机配置；启用明文 HTTP 以兼容校园内网端口平台 -->
+  <application
+      android:allowBackup='false'
+      android:icon='@mipmap/ic_launcher'
+      android:label='@string/app_name'
+      android:roundIcon='@mipmap/ic_launcher_round'
+      android:supportsRtl='true'
+      android:theme='@android:style/Theme.Material.NoActionBar'
+      android:usesCleartextTraffic='true'>
+
+    <!-- 监听旋屏与软键盘变化，防止系统重建界面导致 WebView 登录态丢失 -->
+    <activity
+        android:name='.主界面'
+        android:configChanges='orientation|screenSize|keyboardHidden'
+        android:exported='true'
+        android:windowSoftInputMode='adjustResize'>
+      <intent-filter>
+        <action android:name='android.intent.action.MAIN' />
+        <category android:name='android.intent.category.LAUNCHER' />
+      </intent-filter>
+    </activity>
+  </application>
+
+</manifest>

@@ -1,0 +1,23 @@
+# 本机 SDK 路径与构建产物不入开源仓
+local.properties
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# IDE 与系统缓存
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 密钥与环境文件保护
+*.keystore
+*.jks
+.env
+.env.*

@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+  <!-- 应用名称：Android 标准资源键 app_name -->
+  <string name='app_name'>哈基米考评助手</string>
+</resources>
