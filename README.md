@@ -76,4 +76,4 @@ JAVA_HOME=/path/to/jdk-17 node tests/测试_考评脚本内核.mjs
 
 ## 📄 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源，仅供个人日常表单填报提效与学习交流使用。
+本项目基于 [Apache License 2.0](LICENSE) 开源，仅供个人日常表单填报提效与学习交流使用。
