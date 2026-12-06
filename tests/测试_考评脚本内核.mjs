@@ -34,8 +34,13 @@ public class 导出脚本测试器 {
       StandardCharsets.UTF_8
     );
     Files.writeString(
-      输出目录.resolve("导航.js"),
+      输出目录.resolve("导航_辅导员.js"),
       考评脚本内核.生成导航到考评页脚本(),
+      StandardCharsets.UTF_8
+    );
+    Files.writeString(
+      输出目录.resolve("导航_老师评教.js"),
+      考评脚本内核.生成导航脚本(考评脚本内核.场景_老师评教),
       StandardCharsets.UTF_8
     );
     Files.writeString(
@@ -46,6 +51,11 @@ public class 导出脚本测试器 {
     Files.writeString(
       输出目录.resolve("填充_自动保存.js"),
       考评脚本内核.生成一键最优填充脚本(true, "老师认真负责，感谢关心！"),
+      StandardCharsets.UTF_8
+    );
+    Files.writeString(
+      输出目录.resolve("填充_防同档.js"),
+      考评脚本内核.生成一键最优填充脚本(false, "老师备课认真、讲解清晰，收获很大！", true),
       StandardCharsets.UTF_8
     );
     Files.writeString(
@@ -91,9 +101,11 @@ public class 导出脚本测试器 {
     const 读取 = (文件名) => fs.readFileSync(path.join(临时目录, 文件名), 'utf8');
     return {
       登录脚本: 读取('登录.js'),
-      导航脚本: 读取('导航.js'),
+      导航脚本: 读取('导航_辅导员.js'),
+      导航评教脚本: 读取('导航_老师评教.js'),
       填充不保存脚本: 读取('填充_不保存.js'),
       填充自动保存脚本: 读取('填充_自动保存.js'),
+      填充防同档脚本: 读取('填充_防同档.js'),
       点击保存脚本: 读取('点击保存.js'),
       匿名诊断脚本: 读取('匿名诊断.js'),
       登录特殊字符脚本: 读取('登录_特殊字符.js'),
@@ -145,8 +157,16 @@ class 模拟元素 {
     this.disabled = !!属性.disabled;
     this.readOnly = !!属性.readOnly;
     this.hidden = !!属性.hidden;
+    this.colSpan = 属性.colspan !== undefined ? Number(属性.colspan) : 1;
+    this.rowSpan = 属性.rowspan !== undefined ? Number(属性.rowspan) : 1;
     this.style = Object.assign({ display: '', visibility: '', opacity: '1', position: '' }, 属性.style);
     this.attributes = Object.assign({}, 属性.attributes);
+    if (属性.colspan !== undefined) {
+      this.attributes.colspan = String(属性.colspan);
+    }
+    if (属性.rowspan !== undefined) {
+      this.attributes.rowspan = String(属性.rowspan);
+    }
     if (属性.for) {
       this.attributes.for = 属性.for;
       this.htmlFor = 属性.for;
@@ -248,8 +268,13 @@ class 模拟元素 {
         }
       }
     }
-    if (typeof this._点击回调 === 'function') {
-      this._点击回调(this);
+    // 贴近真实浏览器 DOM 点击事件冒泡行为
+    let 游标 = this;
+    while (游标) {
+      if (typeof 游标._点击回调 === 'function') {
+        游标._点击回调(this);
+      }
+      游标 = 游标.parentElement;
     }
   }
 
@@ -350,6 +375,7 @@ function 在沙箱中执行(脚本源码, 顶层窗口) {
     String,
     Number,
     parseFloat,
+    parseInt,
     isNaN,
     RegExp,
     Array,
@@ -429,7 +455,6 @@ function 运行全部测试() {
       const 顶层 = 创建模拟窗口({ title: '青果学工系统', pathname: '/MAINFRM.aspx' });
       const 子帧 = 创建模拟窗口({ title: '考评辅导员', pathname: '/xg/eval_fdy.aspx' });
 
-      // 顶部筛选干扰控件：学年学期下拉、辅导员姓名输入框、考评状态筛选单选、检索与清空按钮
       const 学年下拉 = 子帧.造('select', { id: 'selXnxq', name: 'xnxq', value: '2026-1' }, [
         子帧.造('option', { value: '2026-1', text: '2026-2027学年第一学期' }),
         子帧.造('option', { value: '2025-2', text: '2025-2026学年第二学期' }),
@@ -489,7 +514,6 @@ function 运行全部测试() {
         );
       }
 
-      // 额外验证带小数的上限值与 0.00-0.00 综合评定下拉行
       const 小数分值框 = 子帧.造('input', { id: 'score_decimal', name: 'fs_dec', type: 'text' });
       评分表.追加子项(
         子帧.造('tr', {}, [
@@ -517,7 +541,6 @@ function 运行全部测试() {
 
       子帧.文档.body.追加子项(顶部工具栏, 评分表);
 
-      // 挂载同源子帧 + 1 个跨域异常子帧，测试脚本在跨域异常下稳定运行
       const 同源帧元素 = 顶层.造('iframe', { id: 'frmMain' });
       同源帧元素.contentWindow = 子帧.窗口;
       const 跨域帧元素 = 顶层.造('iframe', { id: 'frmCrossOrigin' });
@@ -562,7 +585,6 @@ function 运行全部测试() {
     assert.equal(场3.综合等级下拉.value, '1');
     assert.equal(场3.综合等级下拉.selectedIndex, 1);
 
-    // 确认顶部干扰控件 100% 纹丝不动
     assert.equal(场3.学年下拉.value, '2026-1');
     assert.equal(场3.学年下拉.selectedIndex, 0);
     assert.equal(场3.辅导员搜索框.value, '示例辅导员');
@@ -651,7 +673,7 @@ function 运行全部测试() {
     通过清单.push('场景6：匿名诊断骨架输出完整且零隐私/零敏感值泄露');
   }
 
-  // 场景 7：导航脚本三级状态跃迁（点主控 → 点辅导员考评 → 识别已在考评页）
+  // 场景 7：辅导员模式导航脚本三级状态跃迁（点主控 → 点辅导员考评 → 识别已在考评页）
   {
     const { 窗口, 文档, 造 } = 创建模拟窗口({ title: '系统主页', pathname: '/MAINFRM.aspx' });
     const 卡片容器 = 造('div', { style: { display: 'none' } });
@@ -688,7 +710,7 @@ function 运行全部测试() {
     assert.equal(第二步.状态, '已点辅导员考评');
     const 第三步 = 在沙箱中执行(脚本.导航脚本, 窗口);
     assert.equal(第三步.状态, '已在考评页');
-    通过清单.push('场景7：导航脚本三跳跃迁（主控 → 辅导员考评 → 识别考评页）');
+    通过清单.push('场景7：辅导员导航脚本三跳跃迁（主控 → 辅导员考评 → 识别考评页）');
   }
 
   // 场景 8：特殊字符密码安全转义 & 非评价含“优”下拉防误伤
@@ -718,6 +740,280 @@ function 运行全部测试() {
     assert.equal(填结果.填充下拉框, 0, '含“优先/优化”的非评价下拉绝不能被单字“优”误改');
     assert.equal(排序下拉.value, 'default');
     通过清单.push('场景8：特殊字符密码安全转义与“优先/优化”下拉防误伤');
+  }
+
+  // 场景 9（v2.0 新增）：教学评价双步导航（主控 → 教学评价磁贴含副标题）
+  {
+    const { 窗口, 文档, 造 } = 创建模拟窗口({ title: '教学综合管理服务平台', pathname: '/MAINFRM.aspx' });
+    const 主控磁贴面板 = 造('div', { style: { display: 'none' } });
+    let 教学评价点击次数 = 0;
+
+    const 主控入口 = 造('a', {
+      text: '主控',
+      onclick: () => {
+        主控磁贴面板.style.display = 'block';
+      },
+    });
+    const 教学评价磁贴 = 造('div', {
+      onclick: () => {
+        教学评价点击次数++;
+      },
+    }, [
+      造('h4', { text: '教学评价' }),
+      造('p', { text: '线上问卷调查和教学评价表' }),
+    ]);
+    主控磁贴面板.追加子项(教学评价磁贴);
+    文档.body.追加子项(主控入口, 主控磁贴面板);
+
+    const 跳1 = 在沙箱中执行(脚本.导航评教脚本, 窗口);
+    assert.equal(跳1.状态, '已点主控');
+    assert.equal(主控磁贴面板.style.display, 'block');
+
+    const 跳2 = 在沙箱中执行(脚本.导航评教脚本, 窗口);
+    assert.equal(跳2.状态, '已点教学评价');
+    assert.equal(教学评价点击次数, 1);
+    通过清单.push('场景9：教学评价导航精准跃迁（主控 → 教学评价磁贴）');
+  }
+
+  // 场景 10（v2.0 新增）：待评课程列表跳过已评行、点第一门未评最右侧「评价」与清空态识别
+  {
+    const { 窗口, 文档, 造 } = 创建模拟窗口({ title: '学生教学评价', pathname: '/jw/jxpj_list.aspx' });
+    let 菜单误点数 = 0;
+    const 左侧菜单 = 造('a', {
+      text: '教学评价',
+      onclick: () => {
+        菜单误点数++;
+      },
+    });
+    const 筛选条 = 造('div', {}, [造('span', { text: '限未提交' })]);
+
+    const 已评查看钮 = 造('a', { text: '查看' });
+    const 课1左钮 = 造('a', { text: '详情' });
+    const 课1评价钮 = 造('a', { text: '评价' });
+    const 课2评价钮 = 造('a', { text: '评价' });
+
+    const 列表表 = 造('table', {}, [
+      造('thead', {}, [
+        造('tr', {}, [
+          造('th', { text: '序号' }),
+          造('th', { text: '课程名称' }),
+          造('th', { text: '任课教师' }),
+          造('th', { text: '状态' }),
+          造('th', { text: '操作' }),
+        ]),
+      ]),
+      造('tbody', {}, [
+        造('tr', {}, [
+          造('td', { text: '1' }),
+          造('td', { text: '线性代数' }),
+          造('td', { text: '张老师' }),
+          造('td', { text: '已提交' }),
+          造('td', {}, [已评查看钮]),
+        ]),
+        造('tr', {}, [
+          造('td', { text: '2' }),
+          造('td', { text: '高等数学' }),
+          造('td', { text: '李老师' }),
+          造('td', { text: '未提交' }),
+          造('td', {}, [课1左钮, 课1评价钮]),
+        ]),
+        造('tr', {}, [
+          造('td', { text: '3' }),
+          造('td', { text: '大学英语' }),
+          造('td', { text: '王老师' }),
+          造('td', { text: '未提交' }),
+          造('td', {}, [课2评价钮]),
+        ]),
+      ]),
+    ]);
+    文档.body.追加子项(左侧菜单, 筛选条, 列表表);
+
+    const 列表结果 = 在沙箱中执行(脚本.导航评教脚本, 窗口);
+    assert.equal(列表结果.状态, '已点课程评价');
+    assert.equal(列表结果.剩余门数, 2);
+    assert.equal(列表结果.课程名, '高等数学');
+    assert.equal(课1评价钮.点击次数, 1);
+    assert.equal(课2评价钮.点击次数, 0);
+    assert.equal(已评查看钮.点击次数, 0);
+    assert.equal(菜单误点数, 0);
+
+    // 模拟全部课程评完后的空列表状态：应返回「全部评完」且绝不误点左侧菜单
+    课1评价钮.style.display = 'none';
+    课2评价钮.style.display = 'none';
+    const 清空结果 = 在沙箱中执行(脚本.导航评教脚本, 窗口);
+    assert.equal(清空结果.状态, '全部评完');
+    assert.equal(清空结果.剩余门数, 0);
+    assert.equal(菜单误点数, 0, '全部评完时绝不可回头乱点教学评价菜单');
+    通过清单.push('场景10：待评课程列表跳过已评行点击第一门未评「评价」及清空态识别');
+  }
+
+  // 场景 11（v2.0 新增）：矩阵量表光秃秃 radio 按表头 th 列对齐选最优（支持 colspan + rowspan）
+  {
+    const { 窗口, 文档, 造 } = 创建模拟窗口({ title: '课堂教学质量评价', pathname: '/jw/jxpj_form.aspx' });
+
+    const 矩阵表 = 造('table', {}, [
+      造('thead', {}, [
+        造('tr', {}, [
+          造('th', { text: '序号', rowspan: 2 }),
+          造('th', { text: '评价指标', rowspan: 2 }),
+          造('th', { text: '满意度档位', colspan: 4 }),
+        ]),
+        造('tr', {}, [
+          造('th', { text: '非常满意' }),
+          造('th', { text: '满意' }),
+          造('th', { text: '一般' }),
+          造('th', { text: '不满意' }),
+        ]),
+      ]),
+    ]);
+
+    const 行数组 = [];
+    for (let 题号 = 1; 题号 <= 3; 题号++) {
+      // 刻意将 value 设为纯数字编码且单元格内无任何文字，强校验列头回查
+      const 选非常满意 = 造('input', { type: 'radio', name: `mq_${题号}`, value: '1' });
+      const 选满意 = 造('input', { type: 'radio', name: `mq_${题号}`, value: '2' });
+      const 选一般 = 造('input', { type: 'radio', name: `mq_${题号}`, value: '3' });
+      const 选不满意 = 造('input', { type: 'radio', name: `mq_${题号}`, value: '4' });
+      行数组.push({ 选非常满意, 选满意, 选一般, 选不满意 });
+      矩阵表.追加子项(
+        造('tr', {}, [
+          造('td', { text: String(题号) }),
+          造('td', { text: `教学质量指标 ${题号}` }),
+          造('td', {}, [选非常满意]),
+          造('td', {}, [选满意]),
+          造('td', {}, [选一般]),
+          造('td', {}, [选不满意]),
+        ])
+      );
+    }
+    文档.body.追加子项(矩阵表);
+
+    // 同步检验导航脚本也能靠表头识别出已进入评教打分表
+    const 导航态 = 在沙箱中执行(脚本.导航评教脚本, 窗口);
+    assert.equal(导航态.状态, '已在评教页');
+
+    const 填充态 = 在沙箱中执行(脚本.填充不保存脚本, 窗口);
+    assert.equal(填充态.填充单选组, 3);
+    for (const 行 of 行数组) {
+      assert.equal(行.选非常满意.checked, true, '矩阵无字 radio 应按列头选中「非常满意」');
+      assert.equal(行.选满意.checked, false);
+      assert.equal(行.选不满意.checked, false);
+    }
+    通过清单.push('场景11：矩阵量表无文字 radio 跨 colspan/rowspan 表头列对齐选最优');
+  }
+
+  // 场景 12（v2.0 新增）：防“全选一样”拦截微调（最后 1 题略降半档：单选 + 下拉 + 数字框全覆盖）
+  {
+    const { 窗口, 文档, 造 } = 创建模拟窗口({ title: '防全选同档测试', pathname: '/jw/pj_anti.aspx' });
+
+    // A. 3 道矩阵单选（表头带 colspan 合并）
+    const 单选表 = 造('table', {}, [
+      造('tr', {}, [
+        造('th', { text: '题目说明', colspan: 2 }),
+        造('th', { text: '非常赞同' }),
+        造('th', { text: '赞同' }),
+        造('th', { text: '不赞同' }),
+      ]),
+    ]);
+    const 单选行 = [];
+    for (let 号 = 1; 号 <= 3; 号++) {
+      const 最高 = 造('input', { type: 'radio', name: `rq_${号}`, value: '5' });
+      const 次优 = 造('input', { type: 'radio', name: `rq_${号}`, value: '4' });
+      const 否定 = 造('input', { type: 'radio', name: `rq_${号}`, value: '1' });
+      单选行.push({ 最高, 次优, 否定 });
+      单选表.追加子项(
+        造('tr', {}, [
+          造('td', { text: String(号) }),
+          造('td', { text: `课堂互动指标 ${号}` }),
+          造('td', {}, [最高]),
+          造('td', {}, [次优]),
+          造('td', {}, [否定]),
+        ])
+      );
+    }
+
+    // B. 2 个评价下拉
+    const 下拉1 = 造('select', { name: 'sel_1', value: '' }, [
+      造('option', { value: '', text: '请选择' }),
+      造('option', { value: 'A', text: '优秀' }),
+      造('option', { value: 'B', text: '良好' }),
+      造('option', { value: 'D', text: '不合格' }),
+    ]);
+    const 下拉2 = 造('select', { name: 'sel_2', value: '' }, [
+      造('option', { value: '', text: '请选择' }),
+      造('option', { value: 'A', text: '优秀' }),
+      造('option', { value: 'B', text: '良好' }),
+      造('option', { value: 'D', text: '不合格' }),
+    ]);
+
+    // C. 3 个分值数字框
+    const 分框1 = 造('input', { type: 'text', name: 'n1' });
+    const 分框2 = 造('input', { type: 'text', name: 'n2' });
+    const 分框3 = 造('input', { type: 'text', name: 'n3' });
+    const 分数表 = 造('table', {}, [
+      造('tr', {}, [造('td', { text: '0.00-10.00' }), 造('td', {}, [分框1])]),
+      造('tr', {}, [造('td', { text: '0.00-10.00' }), 造('td', {}, [分框2])]),
+      造('tr', {}, [造('td', { text: '0.00-10.00' }), 造('td', {}, [分框3])]),
+    ]);
+
+    文档.body.追加子项(单选表, 下拉1, 下拉2, 分数表);
+
+    const 结果 = 在沙箱中执行(脚本.填充防同档脚本, 窗口);
+    assert.equal(结果.防同档微调数, 3);
+    assert.equal(单选行[0].最高.checked, true);
+    assert.equal(单选行[1].最高.checked, true);
+    assert.equal(单选行[2].次优.checked, true, '最后 1 道单选应降半档选「赞同」');
+    assert.equal(单选行[2].最高.checked, false);
+
+    assert.equal(下拉1.value, 'A');
+    assert.equal(下拉2.value, 'B', '最后 1 个评价下拉应降半档选「良好」');
+
+    assert.equal(分框1.value, '10');
+    assert.equal(分框2.value, '10');
+    assert.equal(分框3.value, '9', '最后 1 个数字打分框应略降 1 分填 9');
+    通过清单.push('场景12：防“全选一样”微调最后 1 题略降半档（单选/下拉/数字框全覆盖）');
+  }
+
+  // 场景 13（v2.0 新增）：教学评价提交按钮精准识别（提交评价/确定提交/保存并提交，避开暂存与返回）
+  {
+    for (const 按钮文案 of ['提交评价', '确定提交', '保存并提交']) {
+      const { 窗口, 文档, 造 } = 创建模拟窗口({ title: '评教交卷测试', pathname: '/jw/pj_sub.aspx' });
+      const 暂存钮 = 造('button', { text: '暂存' });
+      const 返回钮 = 造('button', { text: '返回' });
+      const 清空钮 = 造('input', { type: 'button', value: '清空' });
+      const 交卷钮 = 造('button', { text: 按钮文案 });
+      文档.body.追加子项(暂存钮, 返回钮, 清空钮, 交卷钮);
+
+      const 结果 = 在沙箱中执行(脚本.点击保存脚本, 窗口);
+      assert.equal(结果.已触发保存, true);
+      assert.equal(结果.按钮文案, 按钮文案);
+      assert.equal(交卷钮.点击次数, 1);
+      assert.equal(暂存钮.点击次数, 0);
+      assert.equal(返回钮.点击次数, 0);
+      assert.equal(清空钮.点击次数, 0);
+    }
+    通过清单.push('场景13：教学评价交卷按钮精准识别（提交评价/确定提交/保存并提交）');
+  }
+
+  // 场景 14（v2.0 新增）：验证码输入框 #randnumber 可见门禁专项中止验证
+  {
+    const { 窗口, 文档, 造 } = 创建模拟窗口({ title: '教务新站登录', pathname: '/jw/login.aspx' });
+    let 提交数 = 0;
+    窗口.checkrand = () => {
+      提交数++;
+    };
+    const 真学号 = 造('input', { id: 'username', type: 'text' });
+    const 真密码 = 造('input', { id: 'password', type: 'password' });
+    // 不设 isxzyzm 且无 #randpic1，但 #randnumber 输入框可见且启用
+    const 验证码框 = 造('input', { id: 'randnumber', type: 'text' });
+    const 登录钮 = 造('button', { id: 'login', text: '登录' });
+    文档.body.追加子项(真学号, 真密码, 验证码框, 登录钮);
+
+    const 结果 = 在沙箱中执行(脚本.登录脚本, 窗口);
+    assert.equal(结果.状态, '需要验证码');
+    assert.equal(提交数, 0, '检测到可见验证码框时绝不可调用 checkrand');
+    assert.equal(登录钮.点击次数, 0, '检测到可见验证码框时绝不可点击登录按钮');
+    通过清单.push('场景14：#randnumber 验证码框可见门禁强制中止提交');
   }
 
   console.log(`✅ 全部 ${通过清单.length}/${通过清单.length} 项考评脚本内核行为测试通过！`);

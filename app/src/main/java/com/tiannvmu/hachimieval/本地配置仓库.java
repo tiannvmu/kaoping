@@ -4,18 +4,27 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * 封装本机 SharedPreferences 配置读写，集中管理平台地址、账密偏好与默认评语。
- * 与界面解耦，避免存储键名散落导致读写不一致。
+ * 封装本机 SharedPreferences 配置读写，集中管理双场景状态、平台地址、账密偏好与快捷开关。
+ * 与界面解耦，避免存储键名散落导致读写不一致，同时向下兼容 v1.0 已存配置。
  */
 public final class 本地配置仓库 {
 
-  // 默认考评平台入口，方便开箱即用并支持用户自由改为其他兼容平台
+  // 默认青果平台入口，方便同学们安装后直接登录，也允许自由修改为其他兼容地址
   public static final String 默认平台网址 = "http://123.184.7.2:6063/";
 
-  // 默认正向评价语，仅在页面存在空评语框时填入
-  public static final String 默认好评语 = "老师工作认真负责，关心同学，非常感谢！";
+  // 场景标识常量（供本机持久化与脚本内核共用）
+  public static final String 场景_老师评教 = "teacher";
+
+  public static final String 场景_辅导员打分 = "counselor";
+
+  // 两个场景各自默认好评语，仅在页面存在空评语框时自动补全
+  public static final String 默认老师好评语 = "老师备课认真、讲解清晰，收获很大！";
+
+  public static final String 默认辅导员好评语 = "老师工作认真负责，关心同学，非常感谢！";
 
   private static final String 存储文件名 = "hachimi_eval_prefs";
+
+  private static final String 键_当前场景 = "current_scene";
 
   private static final String 键_平台网址 = "platform_url";
 
@@ -25,9 +34,16 @@ public final class 本地配置仓库 {
 
   private static final String 键_密码 = "student_secret";
 
-  private static final String 键_自动保存 = "auto_submit_save";
+  private static final String 键_自动提交 = "auto_submit_save";
 
-  private static final String 键_默认评语 = "default_comment";
+  private static final String 键_防全选一样 = "anti_all_same";
+
+  private static final String 键_自动连评 = "auto_continue_courses";
+
+  // 保留 v1.0 键名作为辅导员好评语，确保旧版本升级后配置无缝延续
+  private static final String 键_辅导员评语 = "default_comment";
+
+  private static final String 键_老师评语 = "teacher_comment";
 
   private final SharedPreferences 本地存储;
 
@@ -36,6 +52,18 @@ public final class 本地配置仓库 {
     // 仅本应用私有模式可读，防止其他普通应用访问本地偏好
     this.本地存储 = 上下文.getApplicationContext()
         .getSharedPreferences(存储文件名, Context.MODE_PRIVATE);
+  }
+
+
+  public String 读取当前场景() {
+    String 场景 = 本地存储.getString(键_当前场景, 场景_老师评教);
+    return 场景_辅导员打分.equals(场景) ? 场景_辅导员打分 : 场景_老师评教;
+  }
+
+
+  public void 保存当前场景(String 场景) {
+    String 规范场景 = 场景_辅导员打分.equals(场景) ? 场景_辅导员打分 : 场景_老师评教;
+    本地存储.edit().putString(键_当前场景, 规范场景).apply();
   }
 
 
@@ -66,38 +94,75 @@ public final class 本地配置仓库 {
   }
 
 
-  public boolean 读取是否自动保存() {
-    // 默认关闭自动保存，让用户在最终提交前有机会扫一眼确认结果
-    return 本地存储.getBoolean(键_自动保存, false);
+  public boolean 读取是否自动提交() {
+    // 默认关闭自动提交，让同学在交卷前先扫一眼确认更安心
+    return 本地存储.getBoolean(键_自动提交, false);
   }
 
 
-  public String 读取默认评语() {
-    String 评语 = 本地存储.getString(键_默认评语, 默认好评语);
+  public boolean 读取是否防全选一样() {
+    // 默认关闭，仅在平台拦截“所有选项不能完全一致”时按需开启
+    return 本地存储.getBoolean(键_防全选一样, false);
+  }
+
+
+  public boolean 读取是否自动连评() {
+    // 默认关闭，开启后仅在老师评教模式下自动连续打开下一门待评课
+    return 本地存储.getBoolean(键_自动连评, false);
+  }
+
+
+  public String 读取场景评语(String 场景) {
+    boolean 是辅导员 = 场景_辅导员打分.equals(场景);
+    String 键名 = 是辅导员 ? 键_辅导员评语 : 键_老师评语;
+    String 默认值 = 是辅导员 ? 默认辅导员好评语 : 默认老师好评语;
+    String 评语 = 本地存储.getString(键名, 默认值);
     if (评语 == null || 评语.trim().isEmpty()) {
-      return 默认好评语;
+      return 默认值;
     }
     return 评语;
   }
 
 
+  public void 清除本机账密() {
+    本地存储.edit()
+        .putBoolean(键_记住账密, false)
+        .remove(键_学号)
+        .remove(键_密码)
+        .apply();
+  }
+
+
   public void 保存全部配置(
+      String 当前场景,
       String 平台网址,
       boolean 记住账密,
       String 学号,
       String 密码,
-      boolean 自动保存,
-      String 评语
+      boolean 自动提交,
+      boolean 防全选一样,
+      boolean 自动连评,
+      String 当前场景评语
   ) {
+    boolean 是辅导员 = 场景_辅导员打分.equals(当前场景);
+    String 规范场景 = 是辅导员 ? 场景_辅导员打分 : 场景_老师评教;
+    String 评语键 = 是辅导员 ? 键_辅导员评语 : 键_老师评语;
+    String 默认评语 = 是辅导员 ? 默认辅导员好评语 : 默认老师好评语;
+
     SharedPreferences.Editor 编辑器 = 本地存储.edit();
+    编辑器.putString(键_当前场景, 规范场景);
     编辑器.putString(键_平台网址, 规范化网址(平台网址));
     编辑器.putBoolean(键_记住账密, 记住账密);
-    编辑器.putBoolean(键_自动保存, 自动保存);
+    编辑器.putBoolean(键_自动提交, 自动提交);
+    编辑器.putBoolean(键_防全选一样, 防全选一样);
+    编辑器.putBoolean(键_自动连评, 自动连评);
 
-    String 有效评语 = (评语 == null || 评语.trim().isEmpty()) ? 默认好评语 : 评语.trim();
-    编辑器.putString(键_默认评语, 有效评语);
+    String 有效评语 = (当前场景评语 == null || 当前场景评语.trim().isEmpty())
+        ? 默认评语
+        : 当前场景评语.trim();
+    编辑器.putString(评语键, 有效评语);
 
-    // 取消记住账密时立即抹除历史存储，避免本地残留敏感凭据
+    // 取消记住账密时立即抹除历史存储，避免本机残留敏感凭据
     if (记住账密) {
       编辑器.putString(键_学号, 学号 == null ? "" : 学号.trim());
       编辑器.putString(键_密码, 密码 == null ? "" : 密码);
