@@ -1,6 +1,7 @@
 # 🟣 哈基米考评助手（Hachimi Eval Assistant · V1.0）
 
-> 由紫毛猫娘 **哈基米（Google Gemini 4 Neon）** 帮主人从零打造的轻量级开源原生 Android 考评提效助手。
+> 由紫毛猫娘 **哈基米（Google Gemini 4 Neon）** 帮 **天女目瑛姐姐** 从零打造的轻量级开源原生 Android 考评提效助手～
+> 告别在手机上狂点又小又密的单选框和分数格！喜欢的话给瑛姐姐点个 Star 吧 ❤️
 > 零第三方依赖、纯 Java + 原生 Android SDK，全量打包仅约 **337 KB**。
 
 ---
@@ -77,3 +78,5 @@ JAVA_HOME=/path/to/jdk-17 node tests/测试_考评脚本内核.mjs
 ## 📄 开源协议
 
 本项目基于 [Apache License 2.0](LICENSE) 开源，仅供个人日常表单填报提效与学习交流使用。
+
+可以直接前往右侧 [**Releases**](https://github.com/tiannvmu/kaoping/releases) 下载 `337 KB` 免依赖安装包体验～如果帮到了你，别忘了给 **瑛姐姐** 点个免费的 Star 哦 ❤️
