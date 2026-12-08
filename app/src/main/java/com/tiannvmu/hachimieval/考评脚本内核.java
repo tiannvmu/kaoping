@@ -1,15 +1,18 @@
 package com.tiannvmu.hachimieval;
 
+import java.util.Collections;
+import java.util.Set;
+
 /**
  * 纯静态脚本生成引擎，负责生成与 WebView 页面交互的自动化 JavaScript。
  * 刻意不依赖任何 Android 类，便于在 JVM 与 Node.js 沙箱中直接开展行为级单元测试。
  */
 public final class 考评脚本内核 {
 
-  // 场景标识常量，与本地配置仓库保持一致
-  public static final String 场景_老师评教 = "teacher";
+  // 场景标识常量，与本地配置仓库和全自动规则引擎保持一致
+  public static final String 场景_老师评教 = 全自动规则引擎.场景_老师评教;
 
-  public static final String 场景_辅导员打分 = "counselor";
+  public static final String 场景_辅导员打分 = 全自动规则引擎.场景_辅导员打分;
 
   // 独立于 Android 配置仓库的默认好评语常量，确保本类彻底零 Android 依赖
   public static final String 默认老师好评语 = "老师备课认真、讲解清晰，收获很大！";
@@ -70,6 +73,30 @@ public final class 考评脚本内核 {
     }
     结果.append('\'');
     return 结果.toString();
+  }
+
+
+  /**
+   * 将屏蔽菜单键集合序列化为 JS 对象字面量，便于导航脚本在冷却期内跳过重复点击。
+   */
+  private static String 构建屏蔽键对象字面量(Set<String> 屏蔽键集) {
+    if (屏蔽键集 == null || 屏蔽键集.isEmpty()) {
+      return "{}";
+    }
+    StringBuilder 缓冲 = new StringBuilder("{");
+    boolean 首个 = true;
+    for (String 键 : 屏蔽键集) {
+      if (键 == null || 键.trim().isEmpty()) {
+        continue;
+      }
+      if (!首个) {
+        缓冲.append(',');
+      }
+      首个 = false;
+      缓冲.append(转义为Js字符串(键.trim())).append(":true");
+    }
+    缓冲.append('}');
+    return 缓冲.toString();
   }
 
 
@@ -242,7 +269,340 @@ public final class 考评脚本内核 {
         if (标签 === 'INPUT') {
           return 规范空白(节点.value || '');
         }
+        if (标签 === 'IMG') {
+          var 图文 = (节点.getAttribute && (节点.getAttribute('alt') || 节点.getAttribute('title')))
+            || 节点.title || '';
+          return 规范空白(图文);
+        }
         return 规范空白(节点.textContent || '');
+      }
+
+
+      function 计算双段单向哈希(文本) {
+        // 双 32 位 FNV-1a 单向摘要：抗碰撞且绝不向日志或内存泄露明文课程、教师或隐藏域参数
+        var 串 = String(文本 || '');
+        var 哈希甲 = 2166136261;
+        var 哈希乙 = 3735928559;
+        for (var 序号 = 0; 序号 < 串.length; 序号++) {
+          var 码 = 串.charCodeAt(序号);
+          哈希甲 ^= 码;
+          哈希甲 = Math.imul ? Math.imul(哈希甲, 16777619) : ((哈希甲 * 16777619) >>> 0);
+          哈希乙 ^= (码 + ((序号 + 1) * 31));
+          哈希乙 = Math.imul ? Math.imul(哈希乙, 16777619) : ((哈希乙 * 16777619) >>> 0);
+        }
+        var 段甲 = ('00000000' + (哈希甲 >>> 0).toString(16)).slice(-8);
+        var 段乙 = ('00000000' + (哈希乙 >>> 0).toString(16)).slice(-8);
+        return 段甲 + 段乙;
+      }
+
+
+      function 提取稳定查询参数(原始查询) {
+        var 串 = String(原始查询 || '').replace(/^\\?/, '');
+        if (!串) {
+          return '';
+        }
+        var 忽略键 = {
+          't': true, '_': true, 'ts': true, 'time': true, 'timestamp': true,
+          'rand': true, 'random': true, 'v': true, '_t': true, 'r': true,
+          'nonce': true, 'date': true, 'datetime': true
+        };
+        var 片段表 = 串.split('&');
+        var 保留对 = [];
+        for (var 序号 = 0; 序号 < 片段表.length; 序号++) {
+          var 项 = 片段表[序号];
+          if (!项) {
+            continue;
+          }
+          var 等号位 = 项.indexOf('=');
+          var 键 = (等号位 >= 0 ? 项.slice(0, 等号位) : 项).trim();
+          var 小写键 = 键.toLowerCase();
+          if (!键 || 忽略键[小写键]) {
+            continue;
+          }
+          保留对.push(项);
+        }
+        保留对.sort();
+        return 保留对.join('&');
+      }
+
+
+      function 计算表单脱敏指纹(文档列表) {
+        // 刻意不采样 body.textContent.slice(0,260)：
+        // 1) 杜绝填分后页面“总分/已评数”动态刷新导致指纹突变；
+        // 2) 杜绝页头长篇评教须知超过 260 字导致两门不同课程撞出同一指纹。
+        var 路径片段 = [];
+        var 特征源 = [];
+        var 身份隐藏键正则 = /(kc|course|js|teacher|tea|fdy|dm|bh|id|pj|eval|task|bj|xnxq|skbj|jxb|dx|target|obj|gh)/i;
+        var 动态隐藏排除正则 = /(viewstate|eventvalidation|csrf|token|sign|timestamp|score|total|zf|sum|count|num|flag)/i;
+        var 动态分值文案正则 = /(总分|总计|合计|小计|已评|已答|已填|未填|剩余|当前得分|得分[:：]|\\d+(?:\\.\\d+)?\\s*分|\\d+\\s*\\/\\s*\\d+)/;
+        var 静态对象特征正则 = /(课程|任课|授课|教师|老师|辅导员|班主任|教学班|评价对象|被评|考评对象)/;
+
+        for (var 帧号 = 0; 帧号 < 文档列表.length; 帧号++) {
+          var 项 = 文档列表[帧号];
+          var 文档 = 项.文档;
+          var 窗口 = 项.窗口;
+          var 控件表 = 文档.querySelectorAll('input, select, textarea');
+          if (!控件表 || 控件表.length === 0) {
+            continue;
+          }
+          var 路径 = '';
+          var 稳定查询 = '';
+          try {
+            路径 = (窗口.location && 窗口.location.pathname) ? String(窗口.location.pathname) : '';
+            稳定查询 = 提取稳定查询参数(窗口.location ? 窗口.location.search : '');
+          } catch (错误) {
+            路径 = '';
+            稳定查询 = '';
+          }
+          路径片段.push(路径 || 项.路径);
+
+          // 1) 关键 hidden 域身份键值（只进单向哈希，绝不明文输出）
+          var 隐藏身份表 = [];
+          var 隐藏表 = 文档.querySelectorAll('input[type="hidden"]');
+          for (var 隐号 = 0; 隐号 < 隐藏表.length && 隐藏身份表.length < 16; 隐号++) {
+            var 隐框 = 隐藏表[隐号];
+            var 隐键 = String(隐框.name || 隐框.id || '');
+            var 隐值 = 规范空白(隐框.value || '');
+            if (!隐键 || !隐值 || 隐值.length > 80) {
+              continue;
+            }
+            if (身份隐藏键正则.test(隐键) && !动态隐藏排除正则.test(隐键)) {
+              隐藏身份表.push(隐键 + '=' + 隐值);
+            }
+          }
+          隐藏身份表.sort();
+
+          // 2) 静态课程/教师对象标识与静态题干骨架（彻底滤除动态分值与计数）
+          var 对象标识表 = [];
+          var 题干骨架表 = [];
+          var 候选文节点 = 文档.querySelectorAll('h1, h2, h3, h4, caption, legend, th, td, span, p, div, label');
+          for (var 文号 = 0; 文号 < 候选文节点.length; 文号++) {
+            var 节点 = 候选文节点[文号];
+            if (!元素可见(节点, 窗口)) {
+              continue;
+            }
+            if (节点.children && 节点.children.length > 2) {
+              continue;
+            }
+            var 文 = 规范空白(节点.textContent || '');
+            if (文.length < 2 || 文.length > 64) {
+              continue;
+            }
+            if (动态分值文案正则.test(文)) {
+              continue;
+            }
+            if (静态对象特征正则.test(文) && 对象标识表.length < 10) {
+              对象标识表.push(文);
+            } else if ((节点.tagName === 'TD' || 节点.tagName === 'TH')
+                && 题干骨架表.length < 16
+                && !/^[\\d.\\-~～至]+$/.test(文)) {
+              题干骨架表.push(文.slice(0, 24));
+            }
+          }
+
+          // 3) 控件结构骨架（绝不采集 .value / .checked）
+          var 控件名表 = [];
+          for (var 控号 = 0; 控号 < 控件表.length && 控件名表.length < 24; 控号++) {
+            var 控 = 控件表[控号];
+            if (!元素可见(控, 窗口)) {
+              continue;
+            }
+            控件名表.push(
+              (控.tagName || '') + ':' + String(控.type || '') + ':' + (控.name || 控.id || 控号)
+            );
+          }
+
+          特征源.push(
+            路径 + '?' + 稳定查询
+            + '|T:' + String(文档.title || '')
+            + '|H:' + 隐藏身份表.join('&')
+            + '|O:' + 对象标识表.join(';')
+            + '|Q:' + 题干骨架表.join(';')
+            + '|C:' + 控件名表.join(',')
+          );
+        }
+
+        var 主路径 = 路径片段.length > 0 ? 路径片段[路径片段.length - 1] : 'page';
+        return 主路径 + '#' + 计算双段单向哈希(特征源.join('||'));
+      }
+
+
+      function 检测页面是否正在加载(文档列表) {
+        var 加载文案正则 = /(正在加载|加载中|数据加载|正在查询|查询中|正在获取|请稍候|请稍等|loading)/i;
+        for (var 帧号 = 0; 帧号 < 文档列表.length; 帧号++) {
+          var 项 = 文档列表[帧号];
+          var 文档 = 项.文档;
+          var 窗口 = 项.窗口;
+          try {
+            if (文档 && (文档.readyState === 'loading' || 文档.readyState === 'interactive')) {
+              return true;
+            }
+          } catch (忽略) {
+          }
+          var 提示表 = 文档.querySelectorAll('div, span, p, td');
+          for (var 序号 = 0; 序号 < 提示表.length; 序号++) {
+            var 节点 = 提示表[序号];
+            if (节点.children && 节点.children.length > 2) {
+              continue;
+            }
+            if (!元素可见(节点, 窗口)) {
+              continue;
+            }
+            var 文 = 规范空白(节点.textContent || '');
+            if (文.length > 0 && 文.length <= 28 && 加载文案正则.test(文)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+
+
+      function 定位登录帧(文档列表) {
+        var 登录按钮正则 = /^(?:登\\s*录|立\\s*即\\s*登\\s*录|学\\s*生\\s*登\\s*录|提\\s*交\\s*登\\s*录|确\\s*认\\s*登\\s*录)$/;
+        for (var 帧号 = 0; 帧号 < 文档列表.length; 帧号++) {
+          var 项 = 文档列表[帧号];
+          var 窗口 = 项.窗口;
+          var 文档 = 项.文档;
+
+          var 假学号框 = 文档.querySelector('#username1');
+          var 假密码框 = 文档.querySelector('#password1');
+          var 真学号框 = 文档.querySelector('#username')
+            || 文档.querySelector('input[name="username"]')
+            || 文档.querySelector('input[name="yhmc"]')
+            || 文档.querySelector('input[name="account"]')
+            || 文档.querySelector('input[name="xh"]');
+          var 真密码框 = 文档.querySelector('#password')
+            || 文档.querySelector('input[type="password"]');
+
+          // 若按常用 name 未命中，回退按占位词匹配可见账号输入框
+          if (!真学号框) {
+            var 文本输入表 = 文档.querySelectorAll('input');
+            for (var 输号 = 0; 输号 < 文本输入表.length; 输号++) {
+              var 框 = 文本输入表[输号];
+              var 类型 = String(框.type || 'text').toLowerCase();
+              if (类型 !== 'text' && 类型 !== '') {
+                continue;
+              }
+              if (!元素可见(框, 窗口) || 框.disabled) {
+                continue;
+              }
+              var 提示 = String(框.placeholder || '') + ' ' + String(框.name || '') + ' ' + String(框.id || '');
+              if (/(学号|账号|用户名|user|login)/i.test(提示)) {
+                真学号框 = 框;
+                break;
+              }
+            }
+          }
+
+          var 有可见输入 = !!(
+            (真学号框 && 元素可见(真学号框, 窗口))
+            || (假学号框 && 元素可见(假学号框, 窗口))
+            || (真密码框 && 元素可见(真密码框, 窗口))
+            || (假密码框 && 元素可见(假密码框, 窗口))
+          );
+          if (!有可见输入 || (!真学号框 && !真密码框)) {
+            continue;
+          }
+
+          // 不硬编码依赖 #login：依次查找 #login、submit 按钮与任意可见“登录”按钮
+          var 登录按钮 = 文档.querySelector('#login');
+          if (登录按钮 && !元素可见(登录按钮, 窗口)) {
+            登录按钮 = null;
+          }
+          if (!登录按钮) {
+            var 钮候选 = 文档.querySelectorAll(
+              'button, input[type="submit"], input[type="button"], a, span[onclick], div[onclick]'
+            );
+            for (var 钮号 = 0; 钮号 < 钮候选.length; 钮号++) {
+              var 钮 = 钮候选[钮号];
+              if (!元素可见(钮, 窗口)) {
+                continue;
+              }
+              var 钮文 = 提取节点文案(钮);
+              var 钮型 = String(钮.type || '').toLowerCase();
+              if (登录按钮正则.test(钮文) || 钮型 === 'submit') {
+                登录按钮 = 钮;
+                break;
+              }
+            }
+          }
+
+          if (登录按钮 || typeof 窗口.checkrand === 'function') {
+            return {
+              窗口: 窗口,
+              文档: 文档,
+              假学号框: 假学号框,
+              假密码框: 假密码框,
+              真学号框: 真学号框,
+              真密码框: 真密码框,
+              登录按钮: 登录按钮
+            };
+          }
+        }
+        return null;
+      }
+
+
+      function 检测登录页验证码状态(目标窗, 目标文) {
+        // 同时兼容 6063（isxzyzm / #randpic1 / #randnumber）与 6062（yzmbt / #hid_flag / #randpic / #randnumber1 / 短信弹窗）
+        var 标志6063开启 = 目标窗.isxzyzm === true
+          || 目标窗.isxzyzm === 'true'
+          || 目标窗.isxzyzm === 1;
+        var 标志6062开启 = 目标窗.yzmbt === '1'
+          || 目标窗.yzmbt === 1
+          || 目标窗.yzmbt === true;
+
+        var 隐藏免验标志 = 目标文.querySelector('#hid_flag');
+        var 标志6062取消免验 = !!(隐藏免验标志 && String(隐藏免验标志.value || '').trim() !== '1');
+
+        var 验图容器 = 目标文.querySelector('#randpic1');
+        var 验图本体 = 目标文.querySelector('#randpic');
+        var 验框 = 目标文.querySelector('#randnumber');
+        var 假验框 = 目标文.querySelector('#randnumber1');
+
+        var 验图可见 = !!(验图容器 && 元素可见(验图容器, 目标窗))
+          || !!(验图本体 && 元素可见(验图本体, 目标窗));
+        var 验框可见 = !!(验框 && !验框.disabled && 元素可见(验框, 目标窗));
+        var 假验框可用 = !!(假验框 && !假验框.disabled && 元素可见(假验框, 目标窗)
+          && String(假验框.className || '').indexOf('txDisable') === -1);
+
+        // 6062 status 505 会弹出 ymPrompt 短信验证码层，同样属于验证码人工红线
+        var 短信验证窗 = 目标文.querySelector('#ym-window');
+        var 短信窗可见 = !!(短信验证窗 && 元素可见(短信验证窗, 目标窗)
+          && 规范空白(短信验证窗.textContent || '').indexOf('验证码') !== -1);
+
+        var 全部帧 = 收集同源文档(目标窗, 3);
+        var 含短信帧 = false;
+        for (var 序号 = 0; 序号 < 全部帧.length; 序号++) {
+          try {
+            var 帧址 = String((全部帧[序号].窗口.location && 全部帧[序号].窗口.location.pathname) || '');
+            if (帧址.indexOf('LoginBar_Message') !== -1) {
+              含短信帧 = true;
+              break;
+            }
+          } catch (忽略) {
+          }
+        }
+
+        if (短信窗可见 || 含短信帧) {
+          return { 需要验证码: true, 类型: '短信验证码' };
+        }
+        if (标志6063开启 || 标志6062开启 || 标志6062取消免验 || 验图可见 || 验框可见 || 假验框可用) {
+          return { 需要验证码: true, 类型: '图形验证码' };
+        }
+        return { 需要验证码: false, 类型: '' };
+      }
+
+
+      function 提取登录页状态信息(目标文) {
+        var 提示节点 = 目标文.querySelector('#msg')
+          || 目标文.querySelector('label[name="msg"]')
+          || 目标文.querySelector('#errorMsg');
+        var 提示文 = 提示节点 ? 规范空白(提示节点.textContent || '') : '';
+        var 正在登录中 = 提示文.indexOf('正在登录') !== -1 || 提示文.indexOf('登录中') !== -1;
+        var 报错文案 = (!提示文 || 正在登录中) ? '' : 提示文;
+        return { 正在登录中: 正在登录中, 报错文案: 报错文案 };
       }
 
 
@@ -562,10 +922,11 @@ public final class 考评脚本内核 {
           '取消', '返回', '关闭', '删除', '退出', '登录', '暂存'
         ];
         var 优先提交词 = [
-          '提交', '提交评价', '提交考评', '确定提交', '确认提交', '保存并提交', '提交并保存'
+          '提交', '提交评价', '提交评教', '提交考评', '提交结果',
+          '确定提交', '确认提交', '确认并提交', '保存并提交', '提交并保存', '确定保存并提交'
         ];
         var 精准保存词 = [
-          '保存', '保存评价', '保存考评', '确认保存', '确定保存'
+          '保存', '保存评价', '保存评教', '保存考评', '确认保存', '确定保存'
         ];
         var 最佳候选 = null;
         var 最佳分 = -1;
@@ -621,7 +982,7 @@ public final class 考评脚本内核 {
 
 
   /**
-   * 生成青果平台自动登录脚本：兼容假占位框，并严格执行验证码合规门禁。
+   * 生成青果 6062 / 6063 及通用校园站自动登录脚本：去 #login 硬编码，严格执行全量验证码合规门禁。
    */
   public static String 生成自动登录脚本(String 学号, String 密码) {
     String 转义学号 = 转义为Js字符串(学号 == null ? "" : 学号);
@@ -632,15 +993,7 @@ public final class 考评脚本内核 {
       var 输入学号 = __ACCOUNT__;
       var 输入密码 = __PASSWORD__;
       var 文档列表 = 收集同源文档(window, 5);
-      var 登录帧 = null;
-
-      for (var 帧号 = 0; 帧号 < 文档列表.length; 帧号++) {
-        var 候选文档 = 文档列表[帧号].文档;
-        if (候选文档.querySelector('#username') || 候选文档.querySelector('#password')) {
-          登录帧 = 文档列表[帧号];
-          break;
-        }
-      }
+      var 登录帧 = 定位登录帧(文档列表);
 
       if (!登录帧) {
         return JSON.stringify({
@@ -652,10 +1005,10 @@ public final class 考评脚本内核 {
 
       var 目标窗 = 登录帧.窗口;
       var 目标文 = 登录帧.文档;
-      var 假学号框 = 目标文.querySelector('#username1');
-      var 假密码框 = 目标文.querySelector('#password1');
-      var 真学号框 = 目标文.querySelector('#username');
-      var 真密码框 = 目标文.querySelector('#password');
+      var 假学号框 = 登录帧.假学号框;
+      var 假密码框 = 登录帧.假密码框;
+      var 真学号框 = 登录帧.真学号框;
+      var 真密码框 = 登录帧.真密码框;
 
       // 青果登录页默认展示假占位框，先切回真实输入框再写值
       if (假学号框 && 假学号框.style) {
@@ -678,34 +1031,41 @@ public final class 考评脚本内核 {
         }
         真密码框.value = 输入密码;
         派发变更事件(真密码框, 目标窗);
+        // 6062 教务登录页通过 checkpwd 计算密码复杂度隐藏域，提前触发可避免校验遗漏
+        if (typeof 目标窗.checkpwd === 'function') {
+          try {
+            目标窗.checkpwd(真密码框);
+          } catch (忽略) {
+          }
+        }
       }
 
-      // 显式合规门禁：一旦发现验证码处于激活或可见态，立即中止自动提交
-      var 验图 = 目标文.querySelector('#randpic1');
-      var 验框 = 目标文.querySelector('#randnumber');
-      var 验证码开关开启 = 目标窗.isxzyzm === true
-        || 目标窗.isxzyzm === 'true'
-        || 目标窗.isxzyzm === 1;
-      var 验图可见 = !!(验图 && 元素可见(验图, 目标窗));
-      var 验框可见 = !!(验框 && !验框.disabled && 元素可见(验框, 目标窗));
-
-      if (验证码开关开启 || 验图可见 || 验框可见) {
+      // 显式合规门禁：同时覆盖 6062 与 6063 的图形/短信验证码，一旦触发立刻中止自动提交
+      var 验证码检测 = 检测登录页验证码状态(目标窗, 目标文);
+      if (验证码检测.需要验证码) {
         return JSON.stringify({
           阶段: '登录',
           状态: '需要验证码',
-          消息: '页面出现了验证码，请在下面网页里自己输完验证码再点登录哦～'
+          验证码类型: 验证码检测.类型,
+          消息: '页面出现了' + 验证码检测.类型 + '，请在下面网页里亲自填完再点登录哦～'
+        });
+      }
+
+      var 登录状态 = 提取登录页状态信息(目标文);
+      var 登录按钮 = 登录帧.登录按钮;
+      if (登录状态.正在登录中 && 登录按钮 && 登录按钮.disabled) {
+        return JSON.stringify({
+          阶段: '登录',
+          状态: '登录中',
+          消息: '学校服务器正在校验登录，稍等一秒...'
         });
       }
 
       // 仅在平台默认免验证码态执行提交
       if (typeof 目标窗.checkrand === 'function') {
         目标窗.checkrand();
-      } else {
-        var 登录按钮 = 目标文.querySelector('#login')
-          || 目标文.querySelector('button[type="submit"], input[type="submit"]');
-        if (登录按钮 && typeof 登录按钮.click === 'function') {
-          登录按钮.click();
-        }
+      } else if (登录按钮 && typeof 登录按钮.click === 'function') {
+        登录按钮.click();
       }
 
       return JSON.stringify({
@@ -721,30 +1081,117 @@ public final class 考评脚本内核 {
 
 
   /**
-   * 兼容 v1.0 调用签名：默认执行辅导员考评页导航。
+   * 生成只读登录结果快速探测脚本：
+   * 去 #login 硬编码；识别白屏加载中（不误判已登录）；抢在 6063 三秒清空前快捕 #msg 报错与验证码。
    */
-  public static String 生成导航到考评页脚本() {
-    return 生成导航脚本(场景_辅导员打分);
+  public static String 生成登录结果检查脚本() {
+    return "(function() {\n"
+        + 构建通用辅助脚本()
+        + """
+      var 文档列表 = 收集同源文档(window, 5);
+      var 登录帧 = 定位登录帧(文档列表);
+
+      if (!登录帧) {
+        var 正在加载 = 检测页面是否正在加载(文档列表);
+        var 有实质内容 = false;
+        for (var 检号 = 0; 检号 < 文档列表.length; 检号++) {
+          var 检文 = 文档列表[检号].文档;
+          var 文本长 = 规范空白((检文.body && 检文.body.textContent) ? 检文.body.textContent : '').length;
+          if (文本长 >= 4 || 检文.querySelector('a, button, table, input, select, iframe, frame')) {
+            有实质内容 = true;
+            break;
+          }
+        }
+        if (正在加载 || !有实质内容) {
+          return JSON.stringify({
+            状态: '加载中',
+            报错文案: '',
+            消息: '网页正在加载渲染中，请稍候...'
+          });
+        }
+        return JSON.stringify({
+          状态: '已登录',
+          报错文案: '',
+          消息: '已成功离开登录页，正在进入业务页面...'
+        });
+      }
+
+      var 目标窗 = 登录帧.窗口;
+      var 目标文 = 登录帧.文档;
+      var 验证码检测 = 检测登录页验证码状态(目标窗, 目标文);
+      var 提示信息 = 提取登录页状态信息(目标文);
+
+      if (验证码检测.需要验证码) {
+        return JSON.stringify({
+          状态: '需要验证码',
+          报错文案: 提示信息.报错文案,
+          验证码类型: 验证码检测.类型,
+          消息: '登录触发了' + 验证码检测.类型 + '，请在下方网页亲自完成验证后继续哦～'
+        });
+      }
+
+      if (提示信息.报错文案) {
+        return JSON.stringify({
+          状态: '登录失败',
+          报错文案: 提示信息.报错文案,
+          消息: '登录未通过：' + 提示信息.报错文案
+        });
+      }
+
+      return JSON.stringify({
+        状态: 提示信息.正在登录中 ? '登录中' : '在登录页',
+        报错文案: '',
+        消息: 提示信息.正在登录中 ? '学校系统正在校验登录...' : '仍在登录页等待跳转...'
+      });
+    })();
+    """;
   }
 
 
   /**
-   * 生成双场景智能导航脚本：
-   * - 老师评教（teacher）：评教表检测 → 待评课程列表自动点第一门未评课最右侧「评价」→ 「教学评价」磁贴 → 「主控」
-   * - 辅导员打分（counselor）：考评表检测 → 「辅导员考评」磁贴 → 「主控」（100% 兼容 v1.0）
+   * 兼容 v1.0 调用签名：默认执行辅导员考评页导航。
+   */
+  public static String 生成导航到考评页脚本() {
+    return 生成导航脚本(场景_辅导员打分, "", Collections.emptySet());
+  }
+
+
+  /**
+   * 兼容 v2.0 调用签名：默认无刚提交指纹且无菜单冷却屏蔽。
    */
   public static String 生成导航脚本(String 目标场景) {
+    return 生成导航脚本(目标场景, "", Collections.emptySet());
+  }
+
+
+  /**
+   * 生成双场景防假通关智能导航脚本：
+   * - 同屏多帧且存在其他待评项时，优先跳过刚提交指纹直接点开下一项；
+   * - 严禁凭“限未提交”筛选条瞬间判空，显式上报文档就绪与明确空态文案供连续稳定确认；
+   * - 支持菜单冷却键屏蔽，防止左侧常驻菜单重复点击冲断右侧慢加载 iframe。
+   */
+  public static String 生成导航脚本(
+      String 目标场景,
+      String 刚提交指纹,
+      Set<String> 屏蔽菜单键集
+  ) {
     String 规范场景 = 场景_老师评教.equals(目标场景) ? 场景_老师评教 : 场景_辅导员打分;
+    String 转义刚提交指纹 = 转义为Js字符串(刚提交指纹 == null ? "" : 刚提交指纹.trim());
+    String 屏蔽菜单字面量 = 构建屏蔽键对象字面量(屏蔽菜单键集);
+
     return "(function() {\n"
         + 构建通用辅助脚本()
         + """
       var 目标场景 = __SCENE__;
+      var 刚提交指纹 = __LAST_SUBMITTED_FP__;
+      var 屏蔽菜单表 = __BLOCKED_MENUS__;
       var 是老师评教 = 目标场景 === 'teacher';
       var 文档列表 = 收集同源文档(window, 5);
       var 区间正则 = /(\\d+(?:\\.\\d+)?)\\s*[-~～至]\\s*(\\d+(?:\\.\\d+)?)/;
+      var 正在加载 = 检测页面是否正在加载(文档列表);
 
 
-      function 脱敏课程短名(原始文) {
+      function 脱敏短名(原始文) {
         var 清理 = 规范空白(原始文 || '').replace(/\\d{5,}/g, '');
         清理 = 规范空白(清理);
         if (清理.length > 18) {
@@ -754,7 +1201,7 @@ public final class 考评脚本内核 {
       }
 
 
-      function 判断文档已在打分表(帧项) {
+      function 探测文档打分表信息(帧项) {
         var 文档 = 帧项.文档;
         var 窗口 = 帧项.窗口;
         var 含分值表头 = false;
@@ -782,7 +1229,8 @@ public final class 考评脚本内核 {
         for (var 输号 = 0; 输号 < 输入表.length; 输号++) {
           var 框 = 输入表[输号];
           var 类型 = String(框.type || 'text').toLowerCase();
-          if ((类型 !== 'text' && 类型 !== 'number' && 类型 !== '') || 框.disabled || !元素可见(框, 窗口)) {
+          if ((类型 !== 'text' && 类型 !== 'number' && 类型 !== '')
+              || 框.disabled || 框.readOnly || !元素可见(框, 窗口)) {
             continue;
           }
           var 所在行 = 查找祖先标签(框, 'TR');
@@ -796,9 +1244,6 @@ public final class 考评脚本内核 {
               }
             }
           }
-        }
-        if (可填数字框数 >= 1) {
-          return true;
         }
 
         var 评价下拉数 = 0;
@@ -820,9 +1265,6 @@ public final class 考评脚本内核 {
               break;
             }
           }
-        }
-        if (评价下拉数 >= 2 || (含分值表头 && 评价下拉数 >= 1)) {
-          return true;
         }
 
         var 单选分组 = {};
@@ -851,23 +1293,42 @@ public final class 考评脚本内核 {
             }
           }
         }
-        if (评价单选组数 >= 2) {
-          return true;
-        }
 
-        if (含考评标题 && (可填数字框数 + 评价下拉数 + 评价单选组数 >= 1)) {
-          return true;
-        }
-        return false;
+        var 可编辑控件数 = 可填数字框数 + 评价下拉数 + 评价单选组数;
+        var 是打分表 = 可填数字框数 >= 1
+          || 评价下拉数 >= 2
+          || (含分值表头 && 评价下拉数 >= 1)
+          || 评价单选组数 >= 2
+          || (含考评标题 && 可编辑控件数 >= 1);
+
+        return { 是打分表: 是打分表, 可编辑控件数: 可编辑控件数 };
       }
 
 
-      function 扫描待评课程列表() {
+      function 扫描待评列表() {
         var 识别到列表页 = false;
+        var 明确空态文案 = false;
+        var 已评行数 = 0;
         var 待评列表 = [];
-        var 评价按钮精准词 = {
-          '评价': true, '去评价': true, '开始评价': true, '立即评价': true, '评教': true, '去评教': true
-        };
+        var 明确空态正则 = /(暂无待评|没有待评|暂无数据|无待评课程|无未评课程|已全部评价|已全部评教|已全部考评|已全部完成|暂无记录|没有符合条件|无记录|没有需要评价)/;
+
+        var 操作精准词 = 是老师评教
+          ? {
+              '评价': true, '去评价': true, '开始评价': true, '立即评价': true,
+              '进行评价': true, '进入评价': true, '评教': true, '去评教': true,
+              '开始评教': true, '立即评教': true, '未评': true, '未评价': true,
+              '未提交': true, '进入': true, '填写': true, '打分': true
+            }
+          : {
+              '考评': true, '去考评': true, '开始考评': true, '立即考评': true,
+              '进行考评': true, '进入考评': true, '评价': true, '去评价': true,
+              '进行评价': true, '进入评价': true, '打分': true, '未考评': true,
+              '未评': true, '未提交': true, '进入': true
+            };
+        var 对象列正则 = 是老师评教
+          ? /(课程名称|课程|任课教师|授课教师|教师姓名|教学班)/
+          : /(辅导员|班主任|考评对象|被考评人|评价对象|教师姓名)/;
+        var 操作列正则 = /(操作|评价|考评|打分|状态|是否提交)/;
 
         for (var 帧号 = 0; 帧号 < 文档列表.length; 帧号++) {
           var 项 = 文档列表[帧号];
@@ -875,9 +1336,10 @@ public final class 考评脚本内核 {
           var 窗口 = 项.窗口;
 
           var 帧全文 = 规范空白((文档.body && 文档.body.textContent) ? 文档.body.textContent : '');
-          var 含限未提交 = 帧全文.indexOf('限未提交') !== -1
-            || 帧全文.indexOf('待评课程') !== -1
-            || 帧全文.indexOf('未评课程') !== -1;
+          if (明确空态正则.test(帧全文)) {
+            明确空态文案 = true;
+            识别到列表页 = true;
+          }
 
           var 表格集合 = 文档.querySelectorAll('table');
           for (var 表号 = 0; 表号 < 表格集合.length; 表号++) {
@@ -886,7 +1348,7 @@ public final class 考评脚本内核 {
               continue;
             }
             var 全部行 = 获取本表直接行(表格);
-            var 含课程列 = false;
+            var 含对象列 = false;
             var 含操作列 = false;
 
             for (var 头行号 = 0; 头行号 < 全部行.length && 头行号 < 2; 头行号++) {
@@ -896,21 +1358,19 @@ public final class 考评脚本内核 {
                 if (头文.length > 20) {
                   continue;
                 }
-                if (/(课程名称|课程|任课教师|授课教师|教师姓名|教学班)/.test(头文)) {
-                  含课程列 = true;
+                if (对象列正则.test(头文)) {
+                  含对象列 = true;
                 }
-                if (/(操作|评价|状态|是否提交)/.test(头文)) {
+                if (操作列正则.test(头文)) {
                   含操作列 = true;
                 }
               }
             }
 
-            if (含课程列 && 含操作列) {
-              识别到列表页 = true;
-            }
-            if (!(含课程列 && 含操作列) && !含限未提交) {
+            if (!(含对象列 && 含操作列)) {
               continue;
             }
+            识别到列表页 = true;
 
             for (var 行号 = 0; 行号 < 全部行.length; 行号++) {
               var 行 = 全部行[行号];
@@ -921,15 +1381,22 @@ public final class 考评脚本内核 {
                 continue;
               }
               var 行文本 = 规范空白(行.textContent || '');
-              var 行已评 = /(已提交|已评价|已完成)/.test(行文本) && !/(未提交|未评价)/.test(行文本);
+              if (明确空态正则.test(行文本)) {
+                明确空态文案 = true;
+                continue;
+              }
+              var 行已评 = /(已提交|已评价|已考评|已完成)/.test(行文本)
+                && !/(未提交|未评价|未考评|未评)/.test(行文本);
               if (行已评) {
+                已评行数++;
                 continue;
               }
 
+              // 补全 td[onclick] / img[onclick] / span[onclick] 等青果老旧点击载体
               var 操作候选 = 行.querySelectorAll(
-                'a, button, input[type="button"], input[type="submit"], span[onclick], div[onclick]'
+                'a, button, input[type="button"], input[type="submit"], span[onclick], div[onclick], td[onclick], img[onclick], [onclick]'
               );
-              // 同行内优先取最右侧的「评价」按钮，契合青果表格最右列操作习惯
+              // 同行内优先取最右侧的操作按钮，契合青果表格最右列放「评价/考评」的习惯
               var 选中按钮 = null;
               for (var 钮号 = 0; 钮号 < 操作候选.length; 钮号++) {
                 var 钮 = 操作候选[钮号];
@@ -937,39 +1404,39 @@ public final class 考评脚本内核 {
                   continue;
                 }
                 var 紧凑文 = 提取节点文案(钮).replace(/\\s+/g, '');
-                if (评价按钮精准词[紧凑文]) {
+                if (操作精准词[紧凑文]) {
                   选中按钮 = 钮;
                 }
               }
 
               if (选中按钮) {
-                识别到列表页 = true;
-                var 课程名 = '';
+                var 条目名 = '';
                 var 单元格表 = 行.children || [];
                 for (var 格索引 = 0; 格索引 < 单元格表.length; 格索引++) {
                   var 格文 = 规范空白(单元格表[格索引].textContent || '');
-                  if (!格文 || /^\\d+$/.test(格文) || 评价按钮精准词[格文.replace(/\\s+/g, '')]) {
+                  if (!格文 || /^\\d+$/.test(格文) || 操作精准词[格文.replace(/\\s+/g, '')]) {
                     continue;
                   }
-                  if (/^(未提交|未评价|已提交|已评价|查看|操作)$/.test(格文)) {
+                  if (/^(未提交|未评价|未考评|已提交|已评价|已考评|查看|操作)$/.test(格文)) {
                     continue;
                   }
-                  课程名 = 脱敏课程短名(格文);
-                  if (课程名) {
+                  条目名 = 脱敏短名(格文);
+                  if (条目名) {
                     break;
                   }
                 }
-                待评列表.push({ 按钮: 选中按钮, 课程名: 课程名 });
+                待评列表.push({ 按钮: 选中按钮, 名称: 条目名 });
               }
             }
           }
-
-          if (含限未提交) {
-            识别到列表页 = true;
-          }
         }
 
-        return { 识别到列表页: 识别到列表页, 待评列表: 待评列表 };
+        return {
+          识别到列表页: 识别到列表页,
+          明确空态文案: 明确空态文案,
+          已评行数: 已评行数,
+          待评列表: 待评列表
+        };
       }
 
 
@@ -998,7 +1465,6 @@ public final class 考评脚本内核 {
               || (节点.getAttribute && 节点.getAttribute('onclick') !== null);
             var 子数 = 节点.children ? 节点.children.length : 0;
 
-            // 优先选紧贴文字的最内层节点；同为叶子级时优先原生可点击或带 onclick 的元素
             var 更好 = false;
             if (!最佳节点) {
               更好 = true;
@@ -1026,97 +1492,219 @@ public final class 考评脚本内核 {
       }
 
 
-      // ① 优先识别是否已经打开了具体的打分表单页
-      for (var 判号 = 0; 判号 < 文档列表.length; 判号++) {
-        if (判断文档已在打分表(文档列表[判号])) {
+      function 尝试点击受限流菜单(菜单键, 目标节点, 成功状态, 成功消息) {
+        if (!目标节点) {
+          return null;
+        }
+        if (屏蔽菜单表[菜单键]) {
           return JSON.stringify({
-            状态: 是老师评教 ? '已在评教页' : '已在考评页',
-            消息: 是老师评教
-              ? '已经打开评教表啦，点绿色「③ 一键全填满分」就能秒填好！'
-              : '已经打开考评表啦，点绿色「③ 一键全填满分」就能秒填好！'
+            状态: '菜单冷却等待',
+            菜单键: 菜单键,
+            消息: '已点击过该入口，静静等待学校右侧页面加载...'
           });
         }
+        目标节点.click();
+        return JSON.stringify({
+          状态: 成功状态,
+          菜单键: 菜单键,
+          消息: 成功消息
+        });
       }
 
-      // ② 老师评教模式：识别待评课程列表页，自动点开第一门未评课最右侧的「评价」
-      if (是老师评教) {
-        var 列表状态 = 扫描待评课程列表();
-        if (列表状态.待评列表.length > 0) {
-          var 首门 = 列表状态.待评列表[0];
-          首门.按钮.click();
-          var 课程提示 = 首门.课程名 ? ('《' + 首门.课程名 + '》') : '第一门待评课';
-          return JSON.stringify({
-            状态: '已点课程评价',
-            剩余门数: 列表状态.待评列表.length,
-            课程名: 首门.课程名 || '',
-            消息: '正在打开 ' + 课程提示 + '（还剩 ' + 列表状态.待评列表.length + ' 门待评）...'
-          });
-        }
-        if (列表状态.识别到列表页) {
-          return JSON.stringify({
-            状态: '全部评完',
-            剩余门数: 0,
-            课程名: '',
-            消息: '🎉 全部课程都评完啦！没有剩下的待评课程了～'
-          });
-        }
 
-        // ③ 老师评教磁贴入口（同时兼容副标题“线上问卷调查和教学评价表”）
+      // 同步扫描打分表与待评列表，消除“多帧同屏旧表压死新列表”导致的提前假通关
+      var 当前表命中 = false;
+      var 总可编辑数 = 0;
+      for (var 判号 = 0; 判号 < 文档列表.length; 判号++) {
+        var 表探 = 探测文档打分表信息(文档列表[判号]);
+        if (表探.是打分表) {
+          当前表命中 = true;
+          总可编辑数 += 表探.可编辑控件数;
+        }
+      }
+      var 当前指纹 = 当前表命中 ? 计算表单脱敏指纹(文档列表) : '';
+      var 是刚提交旧表 = !!(当前表命中 && 刚提交指纹 && 当前指纹 === 刚提交指纹);
+      var 列表状态 = 扫描待评列表();
+
+      // ① 若当前已打开一张“非刚提交旧表”的可编辑打分表，直接进打分阶段
+      if (当前表命中 && !是刚提交旧表 && 总可编辑数 > 0) {
+        return JSON.stringify({
+          状态: 是老师评教 ? '已在评教页' : '已在考评页',
+          表单指纹: 当前指纹,
+          可编辑控件数: 总可编辑数,
+          同屏待评数: 列表状态.待评列表.length,
+          消息: 是老师评教
+            ? '已经打开评教表啦，准备自动打分！'
+            : '已经打开辅导员考评表啦，准备自动打分！'
+        });
+      }
+
+      // ② 若待评列表存在未评项（含同屏多帧旧表未关的情况），立刻优先点开第一项未评
+      if (列表状态.待评列表.length > 0) {
+        var 首项 = 列表状态.待评列表[0];
+        首项.按钮.click();
+        var 条目提示 = 首项.名称
+          ? ('《' + 首项.名称 + '》')
+          : (是老师评教 ? '第一门待评课' : '第一条待考评项');
+        return JSON.stringify({
+          状态: 是老师评教 ? '已点课程评价' : '已点考评项',
+          剩余门数: 列表状态.待评列表.length,
+          课程名: 首项.名称 || '',
+          消息: '正在打开 ' + 条目提示 + '（还剩 ' + 列表状态.待评列表.length + ' 项待评）...'
+        });
+      }
+
+      // ③ 若仍停在刚提交完的旧表上且同屏没有其他未评项：绝不直接宣称通关，先尝试点返回/继续，否则上报留驻态
+      if (是刚提交旧表) {
+        var 离表按钮 = 查找最佳可点击节点(function(文案) {
+          var 紧凑 = 文案.replace(/\\s+/g, '');
+          return 紧凑 === '下一门' || 紧凑 === '下一课程' || 紧凑 === '继续评价'
+            || 紧凑 === '继续评教' || 紧凑 === '返回列表' || 紧凑 === '返回评教列表'
+            || 紧凑 === '返回考评列表';
+        });
+        var 离表结果 = 尝试点击受限流菜单(
+          'menu:返回列表',
+          离表按钮,
+          '已点返回列表',
+          '已点击返回列表，继续检查下一项...'
+        );
+        if (离表结果) {
+          return 离表结果;
+        }
+        return JSON.stringify({
+          状态: '刚提交表未离开',
+          表单指纹: 当前指纹,
+          可编辑控件数: 总可编辑数,
+          同屏有列表: 列表状态.识别到列表页,
+          明确空态文案: 列表状态.明确空态文案,
+          文档全部就绪: !正在加载,
+          消息: '上一项已提交，正在等待学校页面返回或刷新...'
+        });
+      }
+
+      // ④ 列表页已无未评项：若页面仍在加载则返回等待加载，否则上报全部评完并附稳定确认元数据
+      if (列表状态.识别到列表页) {
+        if (正在加载) {
+          return JSON.stringify({
+            状态: '等待加载',
+            消息: '待评列表正在加载数据，稍等一秒...'
+          });
+        }
+        return JSON.stringify({
+          状态: '全部评完',
+          剩余门数: 0,
+          课程名: '',
+          文档全部就绪: true,
+          明确空态文案: 列表状态.明确空态文案,
+          已评行数: 列表状态.已评行数,
+          消息: 是老师评教
+            ? '🎉 全部课程都评完啦！没有剩下的待评课程了～'
+            : '🎉 全部辅导员考评都完成啦！'
+        });
+      }
+
+      // ⑤ 门户磁贴与侧边/顶部/同源 iframe 菜单寻路（接入冷却屏蔽，绝不冲断慢加载右侧页）
+      if (是老师评教) {
         var 评教入口 = 查找最佳可点击节点(function(文案) {
           var 紧凑 = 文案.replace(/\\s+/g, '');
-          if (紧凑 === '教学评价' || 紧凑 === '学生评教' || 紧凑 === '网上评教' || 紧凑 === '课程评价') {
+          if (紧凑 === '教学评价' || 紧凑 === '学生评教' || 紧凑 === '网上评教'
+              || 紧凑 === '课程评价' || 紧凑 === '学生教学评价' || 紧凑 === '教学质量评价') {
             return true;
           }
           return 紧凑.length <= 36
-            && (紧凑.indexOf('教学评价') !== -1 || 紧凑.indexOf('线上问卷调查和教学评价表') !== -1);
+            && (紧凑.indexOf('教学评价') !== -1
+                || 紧凑.indexOf('网上评教') !== -1
+                || 紧凑.indexOf('线上问卷调查和教学评价表') !== -1);
         });
-        if (评教入口) {
-          评教入口.click();
-          return JSON.stringify({
-            状态: '已点教学评价',
-            消息: '正在进入「教学评价」待评课程列表...'
-          });
+        var 评教点结果 = 尝试点击受限流菜单(
+          'menu:教学评价',
+          评教入口,
+          '已点教学评价',
+          '正在进入「教学评价」待评课程列表...'
+        );
+        if (评教点结果) {
+          return 评教点结果;
+        }
+
+        var 教学评估父菜单 = 查找最佳可点击节点(function(文案) {
+          var 紧凑 = 文案.replace(/\\s+/g, '');
+          return 紧凑 === '教学评估' || 紧凑 === '评教管理' || 紧凑 === '质量评价';
+        });
+        var 父菜单点结果 = 尝试点击受限流菜单(
+          'menu:教学评估',
+          教学评估父菜单,
+          '已点教学评价',
+          '已展开评教菜单，正在定位「教学评价」入口...'
+        );
+        if (父菜单点结果) {
+          return 父菜单点结果;
         }
       } else {
-        // 辅导员模式：沿用 v1.0 实战验证的「辅导员考评」磁贴入口
         var 考评入口 = 查找最佳可点击节点(function(文案) {
           var 紧凑 = 文案.replace(/\\s+/g, '');
           return 紧凑.length <= 24
-            && (紧凑.indexOf('辅导员考评') !== -1 || 紧凑.indexOf('考评辅导员') !== -1);
+            && (紧凑.indexOf('辅导员考评') !== -1
+                || 紧凑.indexOf('考评辅导员') !== -1
+                || 紧凑.indexOf('辅导员评价') !== -1
+                || 紧凑.indexOf('辅导员测评') !== -1);
         });
-        if (考评入口) {
-          考评入口.click();
-          return JSON.stringify({
-            状态: '已点辅导员考评',
-            消息: '正在进入「辅导员考评」页面...'
-          });
+        var 考评点结果 = 尝试点击受限流菜单(
+          'menu:辅导员考评',
+          考评入口,
+          '已点辅导员考评',
+          '正在进入「辅导员考评」页面...'
+        );
+        if (考评点结果) {
+          return 考评点结果;
         }
       }
 
-      // ④ 主控菜单入口（两场景通用）
+      // ⑥ 主控菜单入口（两场景通用，同样受冷却限制）
       var 主控入口 = 查找最佳可点击节点(function(文案) {
         var 紧凑 = 文案.replace(/\\s+/g, '');
         return 紧凑 === '主控' || 紧凑 === '主控台';
       });
-      if (主控入口) {
-        主控入口.click();
-        return JSON.stringify({
-          状态: '已点主控',
-          消息: '已打开「主控」菜单，正在找目标入口...'
-        });
+      var 主控点结果 = 尝试点击受限流菜单(
+        'menu:主控',
+        主控入口,
+        '已点主控',
+        '已打开「主控」菜单，正在找目标入口...'
+      );
+      if (主控点结果) {
+        return 主控点结果;
       }
 
-      // ⑤ 识别是否仍停留在登录页
-      for (var 登号 = 0; 登号 < 文档列表.length; 登号++) {
-        var 登帧 = 文档列表[登号];
-        var 账号框 = 登帧.文档.querySelector('#username') || 登帧.文档.querySelector('#username1');
-        var 登钮 = 登帧.文档.querySelector('#login');
-        if (账号框 && 登钮 && 元素可见(登钮, 登帧.窗口)) {
-          return JSON.stringify({
-            状态: '在登录页',
-            消息: '当前还在登录页，请先点「① 自动登录」哦～'
-          });
-        }
+      // ⑦ 提交后的继续/返回列表按钮兜底
+      var 继续或返回按钮 = 查找最佳可点击节点(function(文案) {
+        var 紧凑 = 文案.replace(/\\s+/g, '');
+        return 紧凑 === '下一门' || 紧凑 === '下一课程' || 紧凑 === '继续评价'
+          || 紧凑 === '继续评教' || 紧凑 === '返回列表' || 紧凑 === '返回评教列表'
+          || 紧凑 === '返回考评列表';
+      });
+      var 返回点结果 = 尝试点击受限流菜单(
+        'menu:返回列表',
+        继续或返回按钮,
+        '已点返回列表',
+        '已点击继续/返回列表，准备检查下一项...'
+      );
+      if (返回点结果) {
+        return 返回点结果;
+      }
+
+      // ⑧ 识别是否仍停留在登录页（去 #login 硬编码），并顺带反馈验证码与报错信息
+      var 登帧 = 定位登录帧(文档列表);
+      if (登帧) {
+        var 验态 = 检测登录页验证码状态(登帧.窗口, 登帧.文档);
+        var 登提示 = 提取登录页状态信息(登帧.文档);
+        return JSON.stringify({
+          状态: '在登录页',
+          需要验证码: 验态.需要验证码,
+          验证码类型: 验态.类型,
+          报错文案: 登提示.报错文案,
+          消息: 登提示.报错文案
+            ? ('登录页提示：' + 登提示.报错文案)
+            : '当前还在登录页，请先登录哦～'
+        });
       }
 
       return JSON.stringify({
@@ -1125,7 +1713,9 @@ public final class 考评脚本内核 {
       });
     })();
     """
-            .replace("__SCENE__", 转义为Js字符串(规范场景));
+            .replace("__SCENE__", 转义为Js字符串(规范场景))
+            .replace("__LAST_SUBMITTED_FP__", 转义刚提交指纹)
+            .replace("__BLOCKED_MENUS__", 屏蔽菜单字面量);
   }
 
 
@@ -1140,7 +1730,7 @@ public final class 考评脚本内核 {
   /**
    * 生成一键最优填充脚本：
    * 满额填充评分框、最优评价下拉与单选（含矩阵表头列回查）、补空评语，严格避开筛选干扰控件；
-   * 可选开启“防全选一样”将同类型最后 1 题略降半档。
+   * 返回稳定单向脱敏表单指纹用于全自动状态机去重防死循环，可选开启“防全选一样”将同类型最后 1 题略降半档。
    */
   public static String 生成一键最优填充脚本(
       boolean 自动保存,
@@ -1169,6 +1759,7 @@ public final class 考评脚本内核 {
         微调说明: [],
         已触发保存: false,
         保存按钮文案: '',
+        表单指纹: 计算表单脱敏指纹(文档列表),
         扫描帧数: 文档列表.length,
         详情: []
       };
@@ -1575,7 +2166,7 @@ public final class 考评脚本内核 {
       }
 
       return JSON.stringify({
-        诊断版本: '2.0',
+        诊断版本: '2.1',
         帧总数: 帧摘要.length,
         帧详情: 帧摘要
       }, null, 2);

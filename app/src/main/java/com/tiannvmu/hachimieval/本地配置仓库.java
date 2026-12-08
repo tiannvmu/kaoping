@@ -4,18 +4,23 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * 封装本机 SharedPreferences 配置读写，集中管理双场景状态、平台地址、账密偏好与快捷开关。
- * 与界面解耦，避免存储键名散落导致读写不一致，同时向下兼容 v1.0 已存配置。
+ * 封装本机 SharedPreferences 配置读写，集中管理双场景独立入口端口、账密偏好与全自动开关。
+ * 与界面解耦并内置 v1.0 / v2.0 → v2.1 平滑升级迁移，彻底避免 6062 与 6063 端口串线。
  */
 public final class 本地配置仓库 {
 
-  // 默认青果平台入口，方便同学们安装后直接登录，也允许自由修改为其他兼容地址
-  public static final String 默认平台网址 = "http://123.184.7.2:6063/";
-
   // 场景标识常量（供本机持久化与脚本内核共用）
-  public static final String 场景_老师评教 = "teacher";
+  public static final String 场景_老师评教 = 全自动规则引擎.场景_老师评教;
 
-  public static final String 场景_辅导员打分 = "counselor";
+  public static final String 场景_辅导员打分 = 全自动规则引擎.场景_辅导员打分;
+
+  // 双模式独立默认入口网址
+  public static final String 默认评教入口网址 = 全自动规则引擎.默认评教入口网址;
+
+  public static final String 默认辅导员入口网址 = 全自动规则引擎.默认辅导员入口网址;
+
+  // 兼容旧版公开常量，指向辅导员默认入口
+  public static final String 默认平台网址 = 默认辅导员入口网址;
 
   // 两个场景各自默认好评语，仅在页面存在空评语框时自动补全
   public static final String 默认老师好评语 = "老师备课认真、讲解清晰，收获很大！";
@@ -24,9 +29,19 @@ public final class 本地配置仓库 {
 
   private static final String 存储文件名 = "hachimi_eval_prefs";
 
+  private static final int 当前配置架构版本 = 21;
+
+  private static final String 键_配置版本 = "config_schema_version";
+
   private static final String 键_当前场景 = "current_scene";
 
-  private static final String 键_平台网址 = "platform_url";
+  // v1.0 / v2.0 旧单键，仅用于平滑迁徙只读，绝不再作为双模式共享写入键
+  private static final String 键_旧平台网址 = "platform_url";
+
+  // v2.1 起按业务场景彻底隔离入口网址，杜绝 6062 与 6063 互相覆盖
+  private static final String 键_评教入口网址 = "teacher_entry_url";
+
+  private static final String 键_辅导员入口网址 = "counselor_entry_url";
 
   private static final String 键_记住账密 = "remember_credentials";
 
@@ -52,24 +67,78 @@ public final class 本地配置仓库 {
     // 仅本应用私有模式可读，防止其他普通应用访问本地偏好
     this.本地存储 = 上下文.getApplicationContext()
         .getSharedPreferences(存储文件名, Context.MODE_PRIVATE);
+    执行平滑升级迁移();
+  }
+
+
+  /**
+   * 幂等执行旧版单键配置到 v2.1 双端口独立配置的无痛迁移：
+   * 若旧单键保存的是 :6063，绝不覆写老师评教的 :6062 默认值；同时为 v2.1 启用一键全自动默认开关。
+   */
+  private void 执行平滑升级迁移() {
+    int 已存版本 = 本地存储.getInt(键_配置版本, 0);
+    if (已存版本 >= 当前配置架构版本) {
+      return;
+    }
+
+    String 旧单键网址 = 本地存储.getString(键_旧平台网址, null);
+    SharedPreferences.Editor 编辑器 = 本地存储.edit();
+
+    if (!本地存储.contains(键_评教入口网址)) {
+      String 迁移评教网址 = 全自动规则引擎.计算平滑迁移入口(旧单键网址, 场景_老师评教);
+      编辑器.putString(键_评教入口网址, 迁移评教网址);
+    }
+
+    if (!本地存储.contains(键_辅导员入口网址)) {
+      String 迁移辅导员网址 = 全自动规则引擎.计算平滑迁移入口(旧单键网址, 场景_辅导员打分);
+      编辑器.putString(键_辅导员入口网址, 迁移辅导员网址);
+    }
+
+    // v2.1 主打「点一下全自动从头到尾通关」，升级/首装默认开启自动提交与自动连评
+    编辑器.putBoolean(键_自动提交, true);
+    编辑器.putBoolean(键_自动连评, true);
+    编辑器.putInt(键_配置版本, 当前配置架构版本);
+    编辑器.apply();
   }
 
 
   public String 读取当前场景() {
     String 场景 = 本地存储.getString(键_当前场景, 场景_老师评教);
-    return 场景_辅导员打分.equals(场景) ? 场景_辅导员打分 : 场景_老师评教;
+    return 全自动规则引擎.规范化场景(场景);
   }
 
 
   public void 保存当前场景(String 场景) {
-    String 规范场景 = 场景_辅导员打分.equals(场景) ? 场景_辅导员打分 : 场景_老师评教;
-    本地存储.edit().putString(键_当前场景, 规范场景).apply();
+    本地存储.edit().putString(键_当前场景, 全自动规则引擎.规范化场景(场景)).apply();
+  }
+
+
+  public String 读取场景入口网址(String 场景) {
+    boolean 是辅导员 = 场景_辅导员打分.equals(场景);
+    String 键名 = 是辅导员 ? 键_辅导员入口网址 : 键_评教入口网址;
+    String 默认值 = 是辅导员 ? 默认辅导员入口网址 : 默认评教入口网址;
+    String 网址 = 本地存储.getString(键名, 默认值);
+    return 全自动规则引擎.规范化网址(网址, 默认值);
+  }
+
+
+  public void 保存场景入口网址(String 场景, String 原始网址) {
+    boolean 是辅导员 = 场景_辅导员打分.equals(场景);
+    String 键名 = 是辅导员 ? 键_辅导员入口网址 : 键_评教入口网址;
+    String 默认值 = 是辅导员 ? 默认辅导员入口网址 : 默认评教入口网址;
+    本地存储.edit().putString(键名, 全自动规则引擎.规范化网址(原始网址, 默认值)).apply();
+  }
+
+
+  public String 恢复场景默认网址(String 场景) {
+    String 默认值 = 全自动规则引擎.获取场景默认网址(场景);
+    保存场景入口网址(场景, 默认值);
+    return 默认值;
   }
 
 
   public String 读取平台网址() {
-    String 网址 = 本地存储.getString(键_平台网址, 默认平台网址);
-    return 规范化网址(网址);
+    return 读取场景入口网址(读取当前场景());
   }
 
 
@@ -95,20 +164,18 @@ public final class 本地配置仓库 {
 
 
   public boolean 读取是否自动提交() {
-    // 默认关闭自动提交，让同学在交卷前先扫一眼确认更安心
-    return 本地存储.getBoolean(键_自动提交, false);
+    return 本地存储.getBoolean(键_自动提交, true);
   }
 
 
   public boolean 读取是否防全选一样() {
-    // 默认关闭，仅在平台拦截“所有选项不能完全一致”时按需开启
+    // 默认关闭，若全自动中学校提示不能全选一样还会自动触发 1 次末题微调自愈
     return 本地存储.getBoolean(键_防全选一样, false);
   }
 
 
   public boolean 读取是否自动连评() {
-    // 默认关闭，开启后仅在老师评教模式下自动连续打开下一门待评课
-    return 本地存储.getBoolean(键_自动连评, false);
+    return 本地存储.getBoolean(键_自动连评, true);
   }
 
 
@@ -135,7 +202,7 @@ public final class 本地配置仓库 {
 
   public void 保存全部配置(
       String 当前场景,
-      String 平台网址,
+      String 当前场景入口网址,
       boolean 记住账密,
       String 学号,
       String 密码,
@@ -146,12 +213,14 @@ public final class 本地配置仓库 {
   ) {
     boolean 是辅导员 = 场景_辅导员打分.equals(当前场景);
     String 规范场景 = 是辅导员 ? 场景_辅导员打分 : 场景_老师评教;
+    String 网址键 = 是辅导员 ? 键_辅导员入口网址 : 键_评教入口网址;
+    String 默认网址 = 是辅导员 ? 默认辅导员入口网址 : 默认评教入口网址;
     String 评语键 = 是辅导员 ? 键_辅导员评语 : 键_老师评语;
     String 默认评语 = 是辅导员 ? 默认辅导员好评语 : 默认老师好评语;
 
     SharedPreferences.Editor 编辑器 = 本地存储.edit();
     编辑器.putString(键_当前场景, 规范场景);
-    编辑器.putString(键_平台网址, 规范化网址(平台网址));
+    编辑器.putString(网址键, 全自动规则引擎.规范化网址(当前场景入口网址, 默认网址));
     编辑器.putBoolean(键_记住账密, 记住账密);
     编辑器.putBoolean(键_自动提交, 自动提交);
     编辑器.putBoolean(键_防全选一样, 防全选一样);
@@ -175,17 +244,11 @@ public final class 本地配置仓库 {
 
 
   public static String 规范化网址(String 原始网址) {
-    if (原始网址 == null) {
-      return 默认平台网址;
-    }
-    String 清理后 = 原始网址.trim();
-    if (清理后.isEmpty()) {
-      return 默认平台网址;
-    }
-    String 小写 = 清理后.toLowerCase();
-    if (!小写.startsWith("http://") && !小写.startsWith("https://")) {
-      return "http://" + 清理后;
-    }
-    return 清理后;
+    return 全自动规则引擎.规范化网址(原始网址, 默认评教入口网址);
+  }
+
+
+  public static String 规范化场景网址(String 原始网址, String 场景) {
+    return 全自动规则引擎.规范化网址(原始网址, 全自动规则引擎.获取场景默认网址(场景));
   }
 }
